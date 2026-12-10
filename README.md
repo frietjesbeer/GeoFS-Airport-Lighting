@@ -1,7 +1,7 @@
 # GeoFS-Airport-Lighting
 This addon fixes the default runway and taxi lights in GeoFS 4.0 Beta, see the images for reference:
 
-See the images below for a comparison. The upper one have the addon installed, the lower one are vanilla GeoFS.
+See the images below for a comparison. The upper one have the addon installed, the lower one are vanilla GeoFS. (New reference images coming shortly)
 
 You can fully adjust brightness, frequency etc in the UI, toggled with ALT+L
 
