@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GeoFS Airport Lighting
 // @namespace    geofs-airport-lighting
-// @version      1.0.2
+// @version      1.0.5
 // @description  Realistic airport lighting and night ground for GeoFS v4: dense, OpenStreetMap-aligned taxiway and runway lights (edge, centerline, TDZ, approach, working PAPI, displaced thresholds, dusk/dawn fade) plus a softly lit ground at night instead of pitch black. Settings: button in the bottom bar or Alt+L.
 // @match        https://www.geo-fs.com/geofs.php*
 // @match        https://geo-fs.com/geofs.php*
@@ -982,7 +982,9 @@
     taxi: {
       enabled: true,
 
-      centerSpacing: 3.3,     // m between green centerline lights (GeoFS: 15)
+      centerStraight: 15,     // m between green centerline lights on straight parts (ICAO)
+      centerCurve: 7.5,       // m in curves (ICAO)
+      curveRadius: 400,       // m. Tighter than this counts as a curve
       maxGap: 32,             // m. Bigger gap = new taxiway piece
       maxTurnDeg: 85,
       smoothing: 0.5,
@@ -1001,7 +1003,7 @@
       dimFactor: 0.4,         // blue brightness factor when edges = 'dim'
       size: 0.6,              // m (perspective mode)
       nearDist: 5, nearScale: 0.07, farDist: 1500, farScale: 0.012, // pixel mode
-      maxDistance: 3000,
+      maxDistance: 6000,
 
       heightMode: 'sample',   // 'sample' | 'clamp'
       heightOffset: 0.15,
@@ -1012,7 +1014,7 @@
       farBand: 300,         // m. Width of the smooth cross-fade
       farNearPx: 4,         // px at the switch distance
       farFarPx: 2,          // px at farModeDist
-      farModeDist: 3000,
+      farModeDist: 6000,
       farSize: 1,           // multiplier (panel: "Visibility far away")
       farBoost: 1.25,       // far lights are this much brighter
     },
@@ -1055,7 +1057,9 @@
                             // approach lights, TDZ, PAPI and colour coding; other runways stay calm
       cautionZone: true,    // yellow edge lights on the last 600 m
       farNearPx: 8,         // px at the switch distance
-      farFarPx: 3,          // px at farModeDist
+      farFarPx: 2,          // px at farModeDist
+      farEdgeEvery: 3,      // far away only every n-th edge light (close spacing merges into a bar)
+      farSideBrightness: 0.4, // far lights of runways you are NOT lined up with
       farModeDist: 15000,
       farSize: 1,           // multiplier (panel: "Runway visibility far away")
       farEyeOffset: 3,      // m towards the camera, keeps far lights from sinking into terrain
@@ -1111,10 +1115,15 @@
     if (saved) {
       // settings saved by older versions: keep the user's choices, but take over new defaults
       if (!saved._v || saved._v < 35) { if (saved.runway) { delete saved.runway.farSwitch; delete saved.runway.farBand; } }
+      if ((!saved._v || saved._v < 37) && saved.taxi) {   // taxiway crisp lights: twice the reach
+        saved.taxi.maxDistance = Math.min(12000, (saved.taxi.maxDistance || 3000) * 2);
+        saved.taxi.farModeDist = Math.min(12000, (saved.taxi.farModeDist || 3000) * 2);
+      }
+      if (!saved._v || saved._v < 36) { if (saved.runway) { delete saved.runway.farFarPx; delete saved.runway.farNearPx; } }
       deepMerge(CONFIG, saved);
     }
   } catch (e) { /* no storage */ }
-  CONFIG._v = 35;
+  CONFIG._v = 37;
   const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(CONFIG)); } catch (e) { /* ignore */ } };
 
   const log = (...a) => console.log('[AirportLightsFix]', ...a);
@@ -1521,6 +1530,31 @@
     return Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / n))) / DEG;
   }
 
+  // Distances along an OSM line where green lights go: closer together in curves
+  function greenStations(l, cfg) {
+    const S = Math.max(1, cfg.centerStraight), C = Math.max(1, Math.min(S, cfg.centerCurve));
+    if (l.len <= C) return l.len > 1 ? [0, l.len] : [0];
+    const out = [0];
+    let d = 0;
+    while (true) {
+      const a = pointAt(l, d), b = pointAt(l, Math.min(l.len, d + S));
+      const ang = Math.acos(Math.max(-1, Math.min(1, a.tx * b.tx + a.ty * b.ty)));
+      const step = ang > 1e-3 && S / ang < cfg.curveRadius ? C : S;
+      if (d + step >= l.len - step * 0.4) break;
+      d += step;
+      out.push(d);
+    }
+    out.push(l.len);
+    return out;
+  }
+  // Spacing between two GeoFS nodes, from how much the line turns there
+  function segSpacing(p0, n, m, p3, cfg) {
+    const S = Math.max(1, cfg.centerStraight), C = Math.max(1, Math.min(S, cfg.centerCurve));
+    const d = dist(n, m);
+    const turn = (turnDeg(p0, n, m) + turnDeg(n, m, p3)) / 2 * DEG;
+    return turn > 1e-3 && d / turn < cfg.curveRadius ? C : S;
+  }
+
   function taxiLayout(items, cfg) {
     const res = [];
     if (!items.length) return res;
@@ -1585,7 +1619,7 @@
         if (!m) continue;
         const p0 = ch[i - 1] || n, p3 = ch[i + 2] || m;
         const d = dist(n.c, m.c);
-        const nc = Math.max(1, Math.round(d / cfg.centerSpacing));
+        const nc = Math.max(1, Math.round(d / segSpacing(p0.c, n.c, m.c, p3.c, cfg)));
         for (let k = 1; k < nc; k++) greens.push({ p: catmull(p0.c, n.c, m.c, p3.c, k / nc), chain: ci });
         if (!useEdges) continue;
         const ne = Math.max(1, Math.round(d / cfg.edgeSpacing));
@@ -1641,9 +1675,8 @@
     const greens = [], blues = [];
     const seen = new Set();
     lines.forEach((l, li) => {
-      const n = Math.max(1, Math.round(l.len / cfg.centerSpacing));
-      for (let k = 0; k <= n; k++) {
-        const d = l.len * k / n, q = pointAt(l, d);
+      for (const d of greenStations(l, cfg)) {
+        const q = pointAt(l, d);
         const key = Math.round(q.x) + ',' + Math.round(q.y);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1800,8 +1833,16 @@
     return CONFIG.osm.enabled && CONFIG.osm.taxiways && !st.osm && !st.osmLoading && st.osmStatus === undefined;
   }
 
+  // Lights are split into blocks of TAXI_CELL x TAXI_CELL m, each with its own collections.
+  // Blocks that are out of view or too far away are switched off as a whole, so the GPU never sees them.
+  const TAXI_CELL = 500;
+  function taxiDropCells(st) {
+    for (const c of st.cells || []) { removePrimitive(c.near); removePrimitive(c.far); }
+    st.cells = null;
+  }
+
   function taxiRender(st) {
-    removePrimitive(st.coll); st.coll = null;
+    taxiDropCells(st);
     const cfg = CONFIG.taxi;
     if (!cfg.enabled || !st.items) { taxiSetOriginals(st, true); return; }
     if (taxiWantsOsm(st)) taxiLoadOsm(st.id, st).catch(e => { st.osmLoading = false; st.osmStatus = 'failed'; console.warn('[AirportLightsFix] OSM', e); });
@@ -1811,9 +1852,10 @@
     st.source = useOsm ? 'osm' : 'geofs';
     if (cfg.noEdgesOnRunway) layout = layout.filter(p => p.type !== 'blue' || !onAnyRunway(p.lat, p.lon, cfg.runwayMargin));
     st.rwyKey = taxiRunwayKey(st);
+    st.count = layout.length;
+    st.cells = [];
+    if (!layout.length) { taxiSetOriginals(st, false); return; }
 
-    removePrimitive(st.farColl); st.farColl = null;
-    const coll = newCollection();
     const { opts, base } = lightOpts(cfg, 'taxi');
     const alpha = {
       green: cfg.greenBrightness,
@@ -1823,9 +1865,9 @@
     // brightness above 100 %: the light cannot get more opaque, so its glow grows instead
     const glow = a => (a > 1 ? 1 + (a - 1) * 0.8 : 1);
     const far = CONFIG.perspective.enabled && cfg.farEnabled;
-    let farColl = null, farOpts = null;
+    let farOpts = null, b0 = 0, b1 = cfg.maxDistance;
     if (far) {
-      const b0 = Math.max(30, cfg.farSwitch - cfg.farBand / 2), b1 = cfg.farSwitch + cfg.farBand / 2;
+      b0 = Math.max(30, cfg.farSwitch - cfg.farBand / 2); b1 = cfg.farSwitch + cfg.farBand / 2;
       opts.translucencyByDistance = new Cesium.NearFarScalar(b0, 1.0, b1, 0.0);
       opts.distanceDisplayCondition = new Cesium.DistanceDisplayCondition(0, b1);
       const k = cfg.farSize / 64;
@@ -1839,42 +1881,89 @@
         eyeOffset: new Cesium.Cartesian3(0, 0, -2),
         disableDepthTestDistance: 0,
       };
-      farColl = newCollection();
     }
-    let fi = 0;
+    st.nearUntil = b1; st.farFrom = far ? b0 : Infinity; st.farUntil = cfg.maxDistance;
+
+    // sort the lights into blocks
+    const proj = makeProj(layout[0].lat, layout[0].lon);
+    const groups = new Map();
     for (const p of layout) {
-      const image = st.imgs[p.type] || st.imgs.green;
-      if (!image) continue;
-      const a = alpha[p.type] ?? alpha.other;
-      const pos = positionOpts(p, mode, cfg.heightOffset);
-      addFading(coll, Object.assign({}, opts, pos, {
-        image, color: Cesium.Color.WHITE, rotation: rot(), scale: base * jit() * glow(a),
-      }), Math.min(1, a));
-      if (farColl && (fi++ % 2) === 0) {          // every other light: far away close spacing only shimmers
-        const fa = a * cfg.farBoost;
-        addFading(farColl, Object.assign({}, farOpts, pos, {
-          image: farTexture(p.type === 'blue' ? 'blue' : 'green'), color: Cesium.Color.WHITE, scale: glow(fa),
-        }), Math.min(1, fa));
+      const [x, y] = proj.fwd(p.lat, p.lon);
+      const key = Math.floor(x / TAXI_CELL) + ',' + Math.floor(y / TAXI_CELL);
+      let g = groups.get(key); if (!g) groups.set(key, g = []);
+      g.push({ p, x, y });
+    }
+    let groundH = 0;
+    try { const c = geofs.api.viewer.scene.camera.positionCartographic; groundH = geofs.api.viewer.scene.globe.getHeight(c) || 0; } catch (e) { /* no terrain yet */ }
+
+    for (const g of groups.values()) {
+      const near = newCollection();
+      const farColl = far ? newCollection() : null;
+      let sx = 0, sy = 0, sh = 0, nh = 0, fi = 0;
+      for (const { p, x, y } of g) {
+        sx += x; sy += y;
+        if (Number.isFinite(p.h)) { sh += p.h; nh++; }
+        const image = st.imgs[p.type] || st.imgs.green;
+        if (!image) continue;
+        const a = alpha[p.type] ?? alpha.other;
+        const pos = positionOpts(p, mode, cfg.heightOffset);
+        addFading(near, Object.assign({}, opts, pos, {
+          image, color: Cesium.Color.WHITE, rotation: rot(), scale: base * jit() * glow(a),
+        }), Math.min(1, a));
+        if (farColl && (fi++ % 2) === 0) {          // every other light: far away close spacing only shimmers
+          const fa = a * cfg.farBoost;
+          addFading(farColl, Object.assign({}, farOpts, pos, {
+            image: farTexture(p.type === 'blue' ? 'blue' : 'green'), color: Cesium.Color.WHITE, scale: glow(fa),
+          }), Math.min(1, fa));
+        }
+      }
+      const cx = sx / g.length, cy = sy / g.length;
+      let r = 0;
+      for (const q of g) r = Math.max(r, Math.hypot(q.x - cx, q.y - cy));
+      const [clat, clon] = proj.inv(cx, cy);
+      const ch = nh ? sh / nh : groundH;
+      near.show = false; fadeTargets.add(near);
+      if (farColl) { farColl.show = false; fadeTargets.add(farColl); }
+      st.cells.push({ near, far: farColl, center: Cesium.Cartesian3.fromDegrees(clon, clat, ch), radius: r + 5 });
+    }
+    taxiSetOriginals(st, false);
+    taxiCull();
+  }
+
+  function taxiCleanup(st) { taxiDropCells(st); taxiSetOriginals(st, true); }
+
+  // Switch blocks on/off: only what is in view and within reach is drawn.
+  const cullSphere = { center: null, radius: 0 };
+  let cullVolume = null;
+  function taxiCull() {
+    let cam = null;
+    try { cam = geofs.api.viewer.scene.camera; } catch (e) { return; }
+    if (!cam) return;
+    const on = CONFIG.taxi.enabled && fadeFactor > 0.005;
+    cullVolume = null;
+    try { cullVolume = cam.frustum.computeCullingVolume(cam.positionWC, cam.directionWC, cam.upWC); } catch (e) { /* no frustum test */ }
+    const M = 60; // m margin: the camera moves between two checks
+    for (const st of taxiState.values()) {
+      for (const c of st.cells || []) {
+        if (c.near.isDestroyed()) continue;
+        let vis = on;
+        const dNear = Cesium.Cartesian3.distance(cam.positionWC, c.center) - c.radius;  // closest possible light
+        const dFar = dNear + 2 * c.radius;                                                  // farthest possible light
+        if (vis && cullVolume) {
+          const bs = new Cesium.BoundingSphere(c.center, c.radius + M);
+          vis = cullVolume.computeVisibility(bs) !== Cesium.Intersect.OUTSIDE;
+        }
+        const n = vis && dNear < st.nearUntil + M;
+        if (c.near.show !== n) c.near.show = n;
+        if (c.far) {
+          const f = vis && dNear < st.farUntil + M && dFar > st.farFrom - M;
+          if (c.far.show !== f) c.far.show = f;
+        }
       }
     }
-    coll.show = fadeFactor > 0.005;
-    fadeTargets.add(coll);
-    if (farColl) { farColl.show = coll.show; fadeTargets.add(farColl); }
-    st.coll = coll;
-    st.farColl = farColl;
-    st.count = layout.length;
-    taxiSetOriginals(st, false);
   }
 
-  function taxiCleanup(st) { removePrimitive(st.coll); st.coll = null; removePrimitive(st.farColl); st.farColl = null; taxiSetOriginals(st, true); }
-
-  function taxiUpdateVisibility() {
-    for (const st of taxiState.values()) {
-      const on = CONFIG.taxi.enabled && fadeFactor > 0.005;
-      if (st.coll && !st.coll.isDestroyed()) st.coll.show = on;
-      if (st.farColl && !st.farColl.isDestroyed()) st.farColl.show = on;
-    }
-  }
+  function taxiUpdateVisibility() { taxiCull(); }
 
   function taxiTick() {
     const prov = geofs.airports && geofs.airports.simple3DTileProvider;
@@ -2203,7 +2292,7 @@
   }
 
   function farInclude(p, cfg) {
-    if (p.role === 'edge') return p.idx % 2 === 0 || cfg.edgeSpacing >= 20; // far away 10 m spacing only shimmers
+    if (p.role === 'edge') return p.idx % Math.max(1, Math.round(cfg.farEdgeEvery || 2)) === 0 || cfg.edgeSpacing >= 30; // far away close spacing merges into a bar
     if (p.role === 'tdz') return p.idx === 1 || cfg.tdzLights < 2;
     return true;
   }
@@ -2406,7 +2495,7 @@
 
       // far set: smooth fade in/out when the runway becomes (in)active
       if (st.farColls) {
-        const target = on ? 1 : 0;           // every runway, from every angle
+        const target = on ? (active ? 1 : cfg.farSideBrightness) : 0;   // every runway, from every angle; calmer when not lined up
         const cur = st.farColls.all._alfMul;
         if (target > 0) setNearMode(st, 'cross');
         if (cur !== target) {
@@ -2452,7 +2541,8 @@
   const UI_FIELDS = [
     { section: 'Taxiways' },
     { path: 'taxi.enabled', label: 'Taxiway lights', type: 'bool' },
-    { path: 'taxi.centerSpacing', label: 'Green spacing (m)', type: 'range', min: 2, max: 30, step: 0.5 },
+    { path: 'taxi.centerStraight', label: 'Green spacing, straight (m)', type: 'range', min: 3, max: 30, step: 0.5 },
+    { path: 'taxi.centerCurve', label: 'Green spacing, curves (m)', type: 'range', min: 2, max: 15, step: 0.5 },
     { path: 'taxi.greenBrightness', label: 'Green brightness', type: 'range', min: 0.1, max: 2, step: 0.05 },
     { path: 'taxi.edges', label: 'Blue edge lights', type: 'select', options: ['on', 'dim', 'off'] },
     { path: 'taxi.edgeSpacing', label: 'Blue spacing (m)', type: 'range', min: 3, max: 60, step: 0.5 },
@@ -2460,7 +2550,7 @@
     { path: 'taxi.noEdgesOnRunway', label: 'No blue on runways', type: 'bool' },
     { path: 'taxi.noEdgesOnApron', label: 'No blue on aprons / junctions', type: 'bool' },
     { path: 'taxi.size', label: 'Light size (m)', type: 'range', min: 0.2, max: 2, step: 0.05 },
-    { path: 'taxi.maxDistance', label: 'Visible up to (m)', type: 'range', min: 500, max: 10000, step: 250 },
+    { path: 'taxi.maxDistance', label: 'Visible up to (m)', type: 'range', min: 500, max: 12000, step: 250 },
     { path: 'taxi.farEnabled', label: 'Crisp lights far away', type: 'bool' },
     { path: 'taxi.farSwitch', label: 'Crisp lights from (m)', type: 'range', min: 150, max: 2000, step: 50 },
     { path: 'taxi.farSize', label: 'Visibility far away', type: 'range', min: 0.5, max: 3, step: 0.1 },
@@ -2476,6 +2566,8 @@
     { path: 'runway.farSwitch', label: 'Crisp lights from (m)', type: 'range', min: 500, max: 4000, step: 100 },
     { path: 'runway.cautionZone', label: 'Yellow edge lights last 600 m', type: 'bool' },
     { path: 'runway.farSize', label: 'Visibility far away', type: 'range', min: 0.5, max: 3, step: 0.1 },
+    { path: 'runway.farSideBrightness', label: 'Other runways far away (brightness)', type: 'range', min: 0, max: 1, step: 0.05 },
+    { path: 'runway.farEdgeEvery', label: 'Far away: every n-th edge light', type: 'range', min: 1, max: 6, step: 1 },
     { path: 'runway.colorCoding', label: 'Colour coding (red end / yellow caution)', type: 'bool' },
     { path: 'runway.tdz', label: 'Touchdown zone lights', type: 'bool' },
     { path: 'runway.approach', label: 'Approach lights', type: 'bool' },
@@ -2654,7 +2746,13 @@
       const rw = {};
       for (const [id, st] of rwyState) rw[id] = { status: st.status, lights: st.count || 0, mode: st.mode, source: st.source,
         displaced: st.geo ? [Math.round(st.geo.disp1), Math.round(st.geo.disp2)] : null };
-      return { taxi: { tiles: tt, osmTiles: to, geofsLights: tg, fixedLights: tf }, runways: rw, sunElevation: sunElev, fade: fadeFactor };
+      let cells = 0, drawn = 0, drawnLights = 0;
+      for (const st of taxiState.values()) for (const c of st.cells || []) {
+        cells++;
+        if (c.near.show) { drawn++; drawnLights += c.near.length; }
+        if (c.far && c.far.show) drawnLights += c.far.length;
+      }
+      return { taxi: { tiles: tt, osmTiles: to, geofsLights: tg, fixedLights: tf, blocks: cells, nearBlocksDrawn: drawn, lightsDrawn: drawnLights }, runways: rw, sunElevation: sunElev, fade: fadeFactor };
     },
     _geom: { taxiLayout, runwayLayout, osmTaxiLayout, polyline, makeProj, tileRect, runwayGeoFromOsm, geoFromEnds },
   };
@@ -2670,6 +2768,7 @@
     setInterval(runwaySlowTick, 1000);
     setInterval(runwayFastTick, 150);
     setInterval(fadeTick, 2000);
+    setInterval(taxiCull, 200);
     setInterval(refreshStatus, 1000);
   }, 1000);
   })();
