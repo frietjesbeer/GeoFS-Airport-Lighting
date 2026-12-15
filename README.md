@@ -4,6 +4,8 @@ This addon fixes the default runway and taxiway lights in GeoFS 4.0 Beta, and gi
 
 You can fully adjust brightness, spacing, range and more in the UI, toggled with **ALT+L** (or the button in the bottom bar).
 
+The settings are grouped in sections you can fold open and closed: **Taxiway lights**, **Runway lights**, **Approach lights, TDZ & PAPI** and **General**. At the top, **Changes on short final** has just two sliders, runway and taxiway brightness, so you can quickly adjust them while you're flying.
+
 Pair this with my headlights addon https://github.com/frietjesbeer/GeoFS-headlights and GeoFS will look so much better.
 
 ## What it does
@@ -31,12 +33,6 @@ Pair this with my headlights addon https://github.com/frietjesbeer/GeoFS-headlig
 
 ## Screenshots
 
-New reference screenshots showing the latest version are coming soon. The images below show the earlier version: the upper one has the addon installed, the lower one is vanilla GeoFS.
-
-<img width="1414" height="1461" alt="Ontwerp zonder titel-3" src="https://github.com/user-attachments/assets/3f1151b0-ecc1-4b64-b4ff-89ccef5d7a8d" />
-
-
-<img width="1414" height="1448" alt="Ontwerp zonder titel-4" src="https://github.com/user-attachments/assets/9bb34672-26f7-4a14-b40d-2136cd38f6fe" />
-
-
-<img width="1414" height="1464" alt="Ontwerp zonder titel-5" src="https://github.com/user-attachments/assets/c6d8da6a-6e06-4b44-a551-71459d3b72a4" />
+<img width="1906" height="973" alt="Screenshot 2026-12-14 at 20 42 21" src="https://github.com/user-attachments/assets/707b1fcb-53f8-4d12-a55b-2e82cb28388e" />
+<img width="1906" height="973" alt="Screenshot 2026-12-14 at 20 33 16" src="https://github.com/user-attachments/assets/f5f8077c-c309-4fd6-a5ad-ef7dd25434ec" />
+<img width="3812" height="1946" alt="Image 14-12-2026 at 20 30" src="https://github.com/user-attachments/assets/a6e4319d-ef6b-4d53-afcc-238c1a96f183" />
