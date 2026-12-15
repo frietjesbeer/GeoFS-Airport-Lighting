@@ -26,7 +26,8 @@ Pair this with my headlights addon https://github.com/frietjesbeer/GeoFS-headlig
 
 **Apron flood lights**
 - Adds light masts at most major airports
-- If you want to change the positioning of specific masts, you can download the dev variant (geofs-apron-floodlights-dev.user.js)
+- If you want to change the positioning of specific masts, you can download the dev variant
+ (geofs-apron-floodlights-dev.user.js)
 
 **Night ground**
 - The ground no longer turns pitch black at night, but stays softly visible
