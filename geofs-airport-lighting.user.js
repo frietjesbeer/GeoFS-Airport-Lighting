@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GeoFS Airport Lighting
 // @namespace    geofs-airport-lighting
-// @version      1.0.5
+// @version      1.1.0
 // @description  Realistic airport lighting and night ground for GeoFS v4: dense, OpenStreetMap-aligned taxiway and runway lights (edge, centerline, TDZ, approach, working PAPI, displaced thresholds, dusk/dawn fade) plus a softly lit ground at night instead of pitch black. Settings: button in the bottom bar or Alt+L.
 // @match        https://www.geo-fs.com/geofs.php*
 // @match        https://geo-fs.com/geofs.php*
@@ -2607,15 +2607,77 @@
     osmEl.style.cssText = 'margin:0 0 6px;white-space:pre-line';
     osmEl.title = 'Lights are first placed from GeoFS data, then moved to the exact OpenStreetMap positions once those are downloaded (kept for 14 days).';
     panel.appendChild(osmEl);
+    if (!document.getElementById('kxv-alf-css')) {
+      const st = document.createElement('style');
+      st.id = 'kxv-alf-css';
+      st.textContent = `
+        #kxv-alf details.kxv-fold{border:1px solid rgba(255,255,255,.07);border-radius:4px;margin:0 0 5px;background:rgba(255,255,255,.015)}
+        #kxv-alf details.kxv-fold>summary{padding:4px 6px;cursor:pointer;color:#8fb7d2;font-size:9px;font-weight:800;letter-spacing:.6px;text-transform:uppercase}
+        #kxv-alf details.kxv-fold[open]>summary{border-bottom:1px solid rgba(255,255,255,.07)}
+        #kxv-alf details.kxv-fold>.kxv-fold-body{padding:3px 6px 6px}`;
+      document.head.appendChild(st);
+    }
+    // folding sections (state remembered), same style as the headlights panel
+    const FOLD_KEY = 'alf.ui.open';
+    const foldState = (() => { try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+    const fold = (title, parent) => {
+      const d = document.createElement('details');
+      d.className = 'kxv-fold';
+      d.open = !!foldState[title];
+      const sm = document.createElement('summary');
+      sm.textContent = title;
+      d.appendChild(sm);
+      const body = document.createElement('div');
+      body.className = 'kxv-fold-body';
+      d.appendChild(body);
+      d.addEventListener('toggle', () => { foldState[title] = d.open; try { localStorage.setItem(FOLD_KEY, JSON.stringify(foldState)); } catch (e) { /* ignore */ } });
+      (parent || panel).appendChild(d);
+      return body;
+    };
+    window.__kxvAlfFold = fold;
+
+    // Changes on short final: just the two brightness sliders
+    const quick = fold('Changes on short final');
+    const quickRow = (label, get, set, min, max, step, title) => {
+      const row = document.createElement('div');
+      row.className = 'kx-row';
+      if (title) row.title = title;
+      const lab = document.createElement('label');
+      lab.textContent = label;
+      row.appendChild(lab);
+      const wrap = document.createElement('span');
+      wrap.className = 'kxv-rng';
+      const input = document.createElement('input');
+      input.type = 'range'; input.min = min; input.max = max; input.step = step;
+      const valEl = document.createElement('span');
+      valEl.className = 'kx-val';
+      const f = { step };
+      input.oninput = () => { valEl.textContent = fmtVal(f, input.value); };
+      input.onchange = () => { set(parseFloat(input.value)); save(); scheduleRebuild(); refreshPanel(); };
+      wrap.appendChild(input); wrap.appendChild(valEl);
+      row.appendChild(wrap);
+      quick.appendChild(row);
+      fieldEls.push({ f: { path: null, step, get }, input, valEl });
+    };
+    quickRow('Runway lights', () => CONFIG.runway.brightness, (v) => { CONFIG.runway.brightness = v; }, 0.1, 1, 0.05);
+    quickRow('Taxiway lights', () => CONFIG.taxi.greenBrightness, (v) => {
+      // green and blue together, keeping their ratio
+      const g = CONFIG.taxi.greenBrightness || 1, ratio = (CONFIG.taxi.blueBrightness || g) / g;
+      CONFIG.taxi.greenBrightness = v;
+      CONFIG.taxi.blueBrightness = Math.min(2, Math.max(0.1, +(v * ratio).toFixed(2)));
+    }, 0.1, 2, 0.05, 'Green centerline and blue edge lights together');
+
+    const GROUP_OF = (p) => {
+      if (p.startsWith('taxi.')) return 'Taxiway lights';
+      if (/^runway\.(approach|papi|papiDistance|tdz|focusActive)$/.test(p)) return 'Approach lights, TDZ & PAPI';
+      if (p.startsWith('runway.')) return 'Runway lights';
+      return 'General';
+    };
+    const groups = {};
+    for (const g of ['Taxiway lights', 'Runway lights', 'Approach lights, TDZ & PAPI', 'General']) groups[g] = fold(g);
     let n = 0;
     for (const f of UI_FIELDS) {
-      if (f.section) {
-        const h = document.createElement('div');
-        h.className = 'kxv-sub';
-        h.textContent = f.section;
-        panel.appendChild(h);
-        continue;
-      }
+      if (f.section) continue;
       const row = document.createElement('div');
       row.className = 'kx-row';
       const id = 'kxv-alf-f' + (n++);
@@ -2649,7 +2711,7 @@
       }
       input.id = id;
       fieldEls.push({ f, input, valEl });
-      panel.appendChild(row);
+      groups[GROUP_OF(f.path)].appendChild(row);
     }
 
     const btns = document.createElement('div');
@@ -2679,7 +2741,7 @@
 
   function refreshPanel() {
     for (const { f, input, valEl } of fieldEls) {
-      const v = getPath(CONFIG, f.path);
+      const v = f.get ? f.get() : getPath(CONFIG, f.path);
       if (f.type === 'bool') input.checked = !!v;
       else input.value = v;
       if (valEl) valEl.textContent = fmtVal(f, v);
