@@ -24,6 +24,10 @@ Pair this with my headlights addon https://github.com/frietjesbeer/GeoFS-headlig
 - Approach lights, PAPI and colours only on the runway you line up with (optional)
 - Visible from far away, while runways you're not lined up with stay calm instead of glaring
 
+**Apron flood lights**
+- Adds light masts at most major airports
+- If you want to change the positioning of specific masts, you can download the dev variant (apron floodlights dev.user)
+
 **Night ground**
 - The ground no longer turns pitch black at night, but stays softly visible
 
